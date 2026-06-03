@@ -9,7 +9,7 @@ Prerequisites: FastAPI service must be running at ICONGEN_API_BASE
 
 Run:
   cd svg-generator
-  python -m mcp.server
+  python -m icongen_mcp.server
 """
 import pathlib
 import re
