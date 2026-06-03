@@ -1,0 +1,267 @@
+"""FastAPI SVG icon generation service.
+
+Endpoints:
+  GET  /health              → service + GPU status
+  GET  /profiles            → loaded style profiles
+  POST /generate-svg        → generate single icon
+  POST /batch-generate-svg  → generate multiple icons
+
+Start: uvicorn app.main:app --host 127.0.0.1 --port 8000
+"""
+import tempfile
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import torch
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, field_validator
+
+from app import model_manager
+from app.asset_store import AssetStore
+from app.backends.base import GenerationRequest
+from app.config import settings
+from app.image_cleanup import cleanup_image
+from app.prompt_builder import build_prompt
+from app.raster_export import export_pngs
+from app.recolor import RecolorError, recolor_svg, validate_hex
+from app.safety import safe_resolve
+from app.vectorize import optimize_svg, vectorize
+
+
+# ── Lifespan ──────────────────────────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Load model + profiles ONCE at startup. Keep warm for all requests."""
+    model_manager.initialize()
+    yield
+
+
+app = FastAPI(
+    title="IconGen SVG Generator",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+# ── Request / Response models ─────────────────────────────────────────────────
+
+class GenerateRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    profile: str = Field(..., description="flat-icon | filled-icon | outline-icon")
+    color_palette: List[str] = Field(..., min_length=1, max_length=4)
+    background: str = Field(default="transparent")
+    export_sizes: List[int] = Field(default=[512, 128, 64, 32, 16])
+    export_path: str = Field(default="")
+    seed: Optional[int] = None
+
+    @field_validator("color_palette")
+    @classmethod
+    def validate_palette(cls, v):
+        for c in v:
+            validate_hex(c)
+        return v
+
+    @field_validator("export_sizes")
+    @classmethod
+    def validate_sizes(cls, v):
+        bad = [s for s in v if s < settings.min_export_size]
+        if bad:
+            raise ValueError(f"Export sizes must be >= {settings.min_export_size}. Got: {bad}")
+        return v
+
+
+class BatchItem(BaseModel):
+    name: str = Field(..., min_length=1)
+    prompt: str = Field(..., min_length=1)
+    seed: Optional[int] = None
+
+
+class BatchGenerateRequest(BaseModel):
+    profile: str
+    color_palette: List[str] = Field(..., min_length=1, max_length=4)
+    background: str = "transparent"
+    export_sizes: List[int] = [512, 128, 64, 32, 16]
+    export_path: str = ""
+    items: List[BatchItem] = Field(..., min_length=1)
+
+    @field_validator("color_palette")
+    @classmethod
+    def validate_palette(cls, v):
+        for c in v:
+            validate_hex(c)
+        return v
+
+    @field_validator("export_sizes")
+    @classmethod
+    def validate_sizes(cls, v):
+        bad = [s for s in v if s < settings.min_export_size]
+        if bad:
+            raise ValueError(f"Export sizes must be >= {settings.min_export_size}. Got: {bad}")
+        return v
+
+
+# ── Endpoints ─────────────────────────────────────────────────────────────────
+
+@app.get("/health")
+def health():
+    gpu_available = torch.cuda.is_available()
+    return {
+        "ok": True,
+        "model_loaded": (
+            model_manager.backend is not None and model_manager.backend.is_loaded
+        ),
+        "gpu_available": gpu_available,
+        "gpu_name": torch.cuda.get_device_name(0) if gpu_available else None,
+    }
+
+
+@app.get("/profiles")
+def list_profiles():
+    return {"profiles": model_manager.get_profiles()}
+
+
+@app.post("/generate-svg")
+def generate_svg(req: GenerateRequest):
+    try:
+        result = _run_generation(
+            prompt=req.prompt,
+            name=req.name,
+            profile_name=req.profile,
+            color_palette=req.color_palette,
+            background=req.background,
+            export_sizes=req.export_sizes,
+            export_path=req.export_path,
+            seed=req.seed,
+        )
+        return result
+    except (ValueError, RecolorError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/batch-generate-svg")
+def batch_generate_svg(req: BatchGenerateRequest):
+    results = []
+    errors = []
+    for item in req.items:
+        try:
+            result = _run_generation(
+                prompt=item.prompt,
+                name=item.name,
+                profile_name=req.profile,
+                color_palette=req.color_palette,
+                background=req.background,
+                export_sizes=req.export_sizes,
+                export_path=req.export_path,
+                seed=item.seed,
+            )
+            results.append(result)
+        except Exception as e:
+            errors.append({"name": item.name, "error": str(e)})
+
+    return {
+        "ok": len(errors) == 0,
+        "results": results,
+        "errors": errors,
+    }
+
+
+# ── Core generation pipeline ──────────────────────────────────────────────────
+
+def _run_generation(
+    *,
+    prompt: str,
+    name: str,
+    profile_name: str,
+    color_palette: List[str],
+    background: str,
+    export_sizes: List[int],
+    export_path: str,
+    seed: Optional[int],
+) -> Dict[str, Any]:
+    """Full generation pipeline for one icon. Returns response dict."""
+    profile = model_manager.get_profile(profile_name)
+    store = AssetStore()
+
+    # 1. Build prompt
+    full_prompt, neg_prompt = build_prompt(profile, prompt)
+
+    # 2. Generate image via SD
+    gen_req = GenerationRequest(
+        prompt=full_prompt,
+        negative_prompt=neg_prompt,
+        width=profile["width"],
+        height=profile["height"],
+        steps=profile["steps"],
+        cfg=profile["cfg"],
+        seed=seed,
+    )
+    gen_result = model_manager.get_backend().generate(gen_req)
+    resolved_seed = gen_result.seed
+
+    # 3. Clean image (grayscale, threshold, despeckle, transparent background)
+    cleaned = cleanup_image(
+        gen_result.image,
+        threshold=profile["threshold"],
+        despeckle=profile["despeckle"],
+    )
+
+    # 4. Save temp PNG for VTracer (VTracer reads from file, not memory)
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        tmp_png = Path(tmp.name)
+    cleaned.save(str(tmp_png), format="PNG")
+
+    try:
+        # 5. Vectorize PNG → SVG
+        vtracer_opts = profile.get("vtracer_overrides", {})
+        svg_str = vectorize(tmp_png, vtracer_opts)
+    finally:
+        tmp_png.unlink(missing_ok=True)
+
+    # 6. Recolor SVG paths with color_palette (source of truth for colors)
+    svg_str = recolor_svg(svg_str, color_palette)
+
+    # 7. Optimize with SVGO
+    svg_str = optimize_svg(svg_str)
+
+    # 8. Write SVG to disk
+    asset_id = str(uuid.uuid4())
+    svg_path = store.write_svg(name, svg_str, export_path)
+
+    # 9. Export multi-size transparent PNGs
+    output_root = settings.allowed_output_root.resolve()
+    if export_path:
+        png_dir = safe_resolve(export_path, output_root)
+    else:
+        png_dir = output_root / "png"
+    png_paths = export_pngs(svg_str, export_sizes, png_dir, name)
+
+    # 10. Write metadata JSON
+    metadata = store.build_metadata(
+        asset_id=asset_id,
+        name=name,
+        profile=profile,
+        prompt=prompt,
+        full_prompt=full_prompt,
+        color_palette=color_palette,
+        background=background,
+        seed=resolved_seed,
+        svg_path=svg_path,
+        png_paths=png_paths,
+        export_sizes=export_sizes,
+    )
+    store.write_metadata(name, metadata, export_path)
+
+    return {
+        "ok": True,
+        "name": name,
+        "svg": svg_str,
+        "svg_path": str(svg_path),
+        "png_paths": [str(p) for p in png_paths],
+        "metadata": metadata,
+    }
