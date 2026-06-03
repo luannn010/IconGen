@@ -1,0 +1,8 @@
+{
+  "name": "svg-generator-tools",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "svgo": "^3.3.2"
+  }
+}

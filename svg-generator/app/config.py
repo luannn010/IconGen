@@ -1,0 +1,38 @@
+"""Central configuration — all locked metrics live here.
+Callers cannot override generation parameters."""
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ICONGEN_", env_file=".env")
+
+    # Model
+    sd_model_id: str = "stable-diffusion-v1-5/stable-diffusion-v1-5"
+    sd_local_path: str = ""  # if set, load from local safetensors instead
+
+    # Server
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+    # Filesystem sandbox
+    allowed_output_root: Path = Path("./outputs")
+    profiles_dir: Path = Path("./profiles")
+
+    # Locked generation metrics — NOT settable by callers
+    generation_width: int = 512
+    generation_height: int = 512
+    batch_size: int = 1
+    scheduler_name: str = "dpm++2m"
+
+    # VTracer locked defaults (profiles can override)
+    vtracer_filter_speckle: int = 8
+    vtracer_corner_threshold: int = 60
+    vtracer_segment_length: int = 4
+    vtracer_colormode: str = "binary"
+
+    # Minimum export size
+    min_export_size: int = 16
+
+
+settings = Settings()
