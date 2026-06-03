@@ -1,0 +1,17 @@
+{
+  "name": "filled-icon",
+  "width": 512,
+  "height": 512,
+  "steps": 10,
+  "cfg": 5.5,
+  "style_prefix": "filled solid icon of ",
+  "style_suffix": ", bold filled shape, minimal design, white background, centered, clean edges, icon style",
+  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, noise, complex background, outline only, sketch",
+  "threshold": 120,
+  "despeckle": true,
+  "vtracer_overrides": {
+    "filter_speckle": 8,
+    "corner_threshold": 55,
+    "colormode": "binary"
+  }
+}
