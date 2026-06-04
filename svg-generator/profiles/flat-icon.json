@@ -2,15 +2,15 @@
   "name": "flat-icon",
   "width": 512,
   "height": 512,
-  "steps": 10,
-  "cfg": 5.5,
+  "steps": 25,
+  "cfg": 7.5,
   "style_prefix": "flat vector icon of ",
   "style_suffix": ", simple shapes, solid fill, white background, centered, no shadows, SVG style",
   "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, noise, complex background, multiple objects, photo",
-  "threshold": 128,
+  "threshold": 160,
   "despeckle": true,
   "vtracer_overrides": {
-    "filter_speckle": 8,
+    "filter_speckle": 4,
     "corner_threshold": 60,
     "colormode": "binary"
   }

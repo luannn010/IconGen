@@ -181,6 +181,13 @@ def list_profiles():
     return {"profiles": model_manager.get_profiles()}
 
 
+@app.post("/reload-profiles")
+def reload_profiles():
+    """Reload profile JSON files from disk without restarting the service."""
+    model_manager.load_profiles()
+    return {"ok": True, "profiles": sorted(model_manager.get_profiles().keys())}
+
+
 @app.post("/wake")
 async def wake_model():
     """Explicitly load the model. Returns immediately if already loaded.

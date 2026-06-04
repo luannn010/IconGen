@@ -2,15 +2,15 @@
   "name": "outline-icon",
   "width": 512,
   "height": 512,
-  "steps": 10,
-  "cfg": 5.0,
+  "steps": 25,
+  "cfg": 7.0,
   "style_prefix": "outline line icon of ",
   "style_suffix": ", thin strokes, line art, white background, centered, no fill, minimal",
   "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, filled shapes, solid fill, complex background",
-  "threshold": 140,
+  "threshold": 180,
   "despeckle": false,
   "vtracer_overrides": {
-    "filter_speckle": 4,
+    "filter_speckle": 2,
     "corner_threshold": 70,
     "colormode": "binary"
   }
