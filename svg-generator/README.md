@@ -34,6 +34,39 @@ mkdir -p outputs/svg outputs/png outputs/metadata
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
+## Optional: flat / app-icon style LoRA
+
+Base SD 1.5 is weak at clean icons (it tends to add photo/wood backgrounds). You can
+load an SD 1.5 **style LoRA** to get cleaner, more icon-like art. Transparency is still
+handled in post-processing — the LoRA only improves the source art.
+
+```bash
+# 1. Prefetch the LoRA (~27 MB, public, no login) into the HF cache
+python scripts/download_lora.py
+```
+
+The script prints the env block to enable it. A ready-made `svg-generator/.env`
+(gitignored) already contains:
+
+```ini
+ICONGEN_LORA_REPO=artificialguybr/icons-redmond-1-5v-app-icons-lora-for-sd-liberteredmond-sd-1-5
+ICONGEN_LORA_WEIGHT_NAME=IconsRedmond15V-Icons.safetensors
+ICONGEN_LORA_SCALE=0.8
+ICONGEN_LORA_TRIGGER=icons
+```
+
+Restart the service; the LoRA loads once at startup and `icons` is prepended to every
+prompt automatically. To **disable**, set `ICONGEN_LORA_REPO=` (empty) or delete `.env`.
+Loading is non-fatal: if the LoRA fails to load, the service logs a warning and runs
+without it. Any SD 1.5 LoRA works — just change the repo/filename/trigger.
+
+| Variable | Description |
+|---|---|
+| `ICONGEN_LORA_REPO` | HF repo id of the LoRA. Empty = disabled. |
+| `ICONGEN_LORA_WEIGHT_NAME` | `.safetensors` filename inside the repo. |
+| `ICONGEN_LORA_SCALE` | LoRA strength (0.0–1.0, default 0.8). |
+| `ICONGEN_LORA_TRIGGER` | Activation keyword prepended to every prompt. |
+
 ## Endpoints
 
 ### GET /health

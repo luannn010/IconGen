@@ -17,3 +17,14 @@ def build_prompt(profile: dict, user_prompt: str) -> tuple[str, str]:
     full_prompt = profile["style_prefix"] + cleaned + profile["style_suffix"]
     negative_prompt = profile["negative_prompt"]
     return full_prompt, negative_prompt
+
+
+def apply_trigger(prompt: str, trigger: str | None) -> str:
+    """Prepend a LoRA activation keyword to the prompt.
+
+    Returns the prompt unchanged if `trigger` is empty/None. The trigger goes first
+    because LoRA activation keywords are conventionally placed at the start.
+    """
+    if not trigger or not trigger.strip():
+        return prompt
+    return f"{trigger.strip()}, {prompt}"

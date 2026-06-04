@@ -1,6 +1,6 @@
 """Tests for prompt assembly. Run: cd svg-generator && pytest tests/test_prompt_builder.py -v"""
 import pytest
-from app.prompt_builder import build_prompt
+from app.prompt_builder import apply_trigger, build_prompt
 
 
 FLAT_PROFILE = {
@@ -44,3 +44,19 @@ def test_build_prompt_missing_prefix_raises():
     del bad["style_prefix"]
     with pytest.raises(KeyError):
         build_prompt(bad, "a house")
+
+
+def test_apply_trigger_prepends_keyword():
+    assert apply_trigger("flat icon of a house", "icons") == "icons, flat icon of a house"
+
+
+def test_apply_trigger_empty_returns_unchanged():
+    assert apply_trigger("flat icon of a house", "") == "flat icon of a house"
+
+
+def test_apply_trigger_strips_whitespace_trigger():
+    assert apply_trigger("a house", "  icons  ") == "icons, a house"
+
+
+def test_apply_trigger_none_returns_unchanged():
+    assert apply_trigger("a house", None) == "a house"

@@ -11,6 +11,14 @@ class Settings(BaseSettings):
     sd_model_id: str = "stable-diffusion-v1-5/stable-diffusion-v1-5"
     sd_local_path: str = ""  # if set, load from local safetensors instead
 
+    # Optional style LoRA (SD 1.5 only). Leave lora_repo blank to disable.
+    # When set, the pipeline loads the LoRA at startup and applies it at lora_scale.
+    # lora_trigger (if any) is prepended to every prompt.
+    lora_repo: str = ""           # HF repo id, e.g. "artificialguybr/icons-redmond-..."
+    lora_weight_name: str = ""    # filename in repo, e.g. "IconsRedmond15V-Icons.safetensors"
+    lora_scale: float = 0.8
+    lora_trigger: str = ""        # activation keyword prepended to the prompt
+
     # Server
     host: str = "127.0.0.1"
     port: int = 8000

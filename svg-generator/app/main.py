@@ -30,7 +30,7 @@ from app.asset_store import AssetStore
 from app.backends.base import GenerationRequest
 from app.config import settings
 from app.image_cleanup import cleanup_image, mask_to_trace_image
-from app.prompt_builder import build_prompt
+from app.prompt_builder import apply_trigger, build_prompt
 from app.raster_export import export_pngs
 from app.recolor import RecolorError, recolor_svg, validate_hex
 from app.safety import safe_resolve
@@ -342,8 +342,9 @@ def _run_generation(
     profile = model_manager.get_profile(profile_name)
     store = AssetStore()
 
-    # 1. Build prompt
+    # 1. Build prompt (prepend the LoRA trigger word if one is configured)
     full_prompt, neg_prompt = build_prompt(profile, prompt)
+    full_prompt = apply_trigger(full_prompt, settings.lora_trigger)
 
     # 2. Generate image via SD
     gen_req = GenerationRequest(
