@@ -1,6 +1,6 @@
 # svg-generator
 
-FastAPI service that generates SVG icons from text prompts using Stable Diffusion and converts raster output to clean, optimized SVG.
+FastAPI service that generates SVG icons from text prompts using Stable Diffusion 1.5 and converts raster output to clean, optimized SVG.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ pip install -r requirements.txt
 # 3. Node deps (SVGO)
 npm install
 
-# 4. Prefetch model (one time, ~4GB, no HF login needed)
+# 4. Prefetch model — one time, ~4 GB, no Hugging Face login required
 python scripts/download_model.py
 
 # 5. Create output directories
@@ -36,11 +36,22 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ### GET /health
 
-Check that the service and model are ready.
+Check that the service, model, and GPU are ready.
 
 ```bash
 curl http://127.0.0.1:8000/health
 ```
+
+```json
+{
+  "ok": true,
+  "model_loaded": true,
+  "gpu_available": true,
+  "gpu_name": "NVIDIA GeForce RTX 3050"
+}
+```
+
+---
 
 ### GET /profiles
 
@@ -50,35 +61,134 @@ List all available style profiles.
 curl http://127.0.0.1:8000/profiles
 ```
 
+```json
+{
+  "profiles": {
+    "flat-icon": { "name": "flat-icon", ... },
+    "filled-icon": { "name": "filled-icon", ... },
+    "outline-icon": { "name": "outline-icon", ... }
+  }
+}
+```
+
+---
+
 ### POST /generate-svg
 
-Generate a single icon (flat style, 1 color).
+Generate a single SVG icon.
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `prompt` | string | yes | Text description of the icon |
+| `name` | string | yes | Filename base for saved assets (no path separators) |
+| `profile` | string | yes | `flat-icon` \| `filled-icon` \| `outline-icon` |
+| `color_palette` | string[] | yes | 1–4 hex colors (`#rrggbb`). Source of truth for SVG fill colors |
+| `export_sizes` | int[] | no | PNG sizes to export (all ≥ 16). Default: `[512, 128, 64, 32, 16]` |
+| `export_path` | string | no | Relative path under the sandbox root. Default: `""` (outputs root) |
+| `seed` | int | no | Seed for reproducibility. Omit for random |
+
+**Example — flat blue home icon:**
 
 ```bash
 curl -X POST http://127.0.0.1:8000/generate-svg \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "shopping cart",
-    "style": "flat",
-    "num_colors": 1
+    "prompt": "home",
+    "name": "home-icon",
+    "profile": "flat-icon",
+    "color_palette": ["#2563eb"],
+    "export_sizes": [512, 128, 64, 32, 16],
+    "export_path": "my-project/icons"
   }'
 ```
 
+**Example — two-color outline settings gear:**
+
+```bash
+curl -X POST http://127.0.0.1:8000/generate-svg \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "settings gear",
+    "name": "gear",
+    "profile": "outline-icon",
+    "color_palette": ["#1d4ed8", "#93c5fd"],
+    "export_sizes": [512, 64],
+    "seed": 42
+  }'
+```
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "name": "home-icon",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" ...>...</svg>",
+  "svg_path": "/absolute/path/to/outputs/my-project/icons/home-icon.svg",
+  "png_paths": [
+    "/absolute/path/to/outputs/my-project/icons/home-icon-512.png",
+    "..."
+  ],
+  "metadata": {
+    "asset_id": "...",
+    "name": "home-icon",
+    "seed": 3748291,
+    "model": "stable-diffusion-v1-5/stable-diffusion-v1-5",
+    "profile": "flat-icon",
+    "color_palette": ["#2563eb"],
+    ...
+  }
+}
+```
+
+---
+
 ### POST /batch-generate-svg
 
-Generate multiple icons in one request.
+Generate multiple icons in one request. All items share `profile`, `color_palette`, `export_sizes`, and `export_path`.
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `profile` | string | yes | Style profile for all items |
+| `color_palette` | string[] | yes | 1–4 hex colors applied to every icon |
+| `items` | object[] | yes | Array of `{name, prompt, seed?}` |
+| `export_sizes` | int[] | no | Sizes for all icons. Default: `[512, 128, 64, 32, 16]` |
+| `export_path` | string | no | Shared output path |
+
+**Example:**
 
 ```bash
 curl -X POST http://127.0.0.1:8000/batch-generate-svg \
   -H "Content-Type: application/json" \
   -d '{
-    "icons": [
-      {"prompt": "home", "style": "flat", "num_colors": 1},
-      {"prompt": "settings gear", "style": "flat", "num_colors": 1},
-      {"prompt": "envelope", "style": "flat", "num_colors": 1}
+    "profile": "flat-icon",
+    "color_palette": ["#2563eb"],
+    "export_sizes": [512, 64, 32],
+    "export_path": "my-project/icons",
+    "items": [
+      {"name": "home",     "prompt": "home"},
+      {"name": "star",     "prompt": "star"},
+      {"name": "gear",     "prompt": "settings gear"},
+      {"name": "envelope", "prompt": "envelope"}
     ]
   }'
 ```
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "results": [ { "ok": true, "name": "home", "svg": "...", ... }, ... ],
+  "errors": []
+}
+```
+
+---
 
 ## Run Tests
 
@@ -86,9 +196,11 @@ curl -X POST http://127.0.0.1:8000/batch-generate-svg \
 python -m pytest tests/ -v
 ```
 
+30 tests, all passing.
+
 ## Smoke Test
 
-The service must be running before executing this script.
+The service must be running first.
 
 ```bash
 python scripts/test_generate.py
@@ -96,9 +208,18 @@ python scripts/test_generate.py
 
 ## Environment Variables
 
+All variables use the `ICONGEN_` prefix.
+
 | Variable | Default | Description |
 |---|---|---|
-| `ICONGEN_SD_MODEL_ID` | `stable-diffusion-v1-5/stable-diffusion-v1-5` | HF model ID used to load the Stable Diffusion pipeline |
-| `ICONGEN_SD_LOCAL_PATH` | _(empty)_ | Path to a local `.safetensors` file; when set, skips the HF download |
+| `ICONGEN_SD_MODEL_ID` | `stable-diffusion-v1-5/stable-diffusion-v1-5` | Hugging Face model ID |
+| `ICONGEN_SD_LOCAL_PATH` | _(empty)_ | Path to a local `.safetensors` file; skips HF download when set |
 | `ICONGEN_ALLOWED_OUTPUT_ROOT` | `./outputs` | Sandbox root — all file writes are restricted to this directory |
-| `ICONGEN_PROFILES_DIR` | `./profiles` | Directory containing profile JSON files that define style presets |
+| `ICONGEN_PROFILES_DIR` | `./profiles` | Directory containing style profile JSON files |
+| `ICONGEN_MIN_EXPORT_SIZE` | `16` | Minimum allowed PNG export size in pixels |
+
+## Notes
+
+- **`color_palette` is the source of truth for color.** Stable Diffusion generates monochrome shapes; colors are applied to SVG paths post-vectorization via palette assignment. Mentioning colors in the prompt may guide composition but does not control the actual SVG fill colors.
+- **`export_path` must be relative.** Absolute paths and `..` traversal are rejected by both the MCP layer and the API service.
+- **`seed` is returned in metadata** so any icon can be reproduced exactly by passing the same seed, prompt, and palette.
