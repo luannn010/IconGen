@@ -74,6 +74,11 @@ class DiffusersBackend(ModelBackend):
         pil_image = output.images[0].convert("RGBA")
         return GenerationResult(image=pil_image, seed=resolved_seed)
 
+    def unload(self) -> None:
+        """Release pipeline reference so Python GC can free VRAM on next empty_cache()."""
+        self._pipeline = None
+        self._loaded = False
+
     @property
     def is_loaded(self) -> bool:
         return self._loaded

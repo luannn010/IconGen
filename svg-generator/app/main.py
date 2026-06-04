@@ -1,13 +1,20 @@
 """FastAPI SVG icon generation service.
 
 Endpoints:
-  GET  /health              → service + GPU status
+  GET  /health              → service + GPU status + idle info
   GET  /profiles            → loaded style profiles
-  POST /generate-svg        → generate single icon
-  POST /batch-generate-svg  → generate multiple icons
+  POST /wake                → explicitly load the model now
+  POST /sleep               → explicitly unload the model + free VRAM
+  POST /generate-svg        → generate single icon (auto-wakes if asleep)
+  POST /batch-generate-svg  → generate multiple icons (auto-wakes if asleep)
+
+Model is NOT loaded at startup. It loads on first generation request (or POST /wake).
+It auto-unloads after ICONGEN_IDLE_UNLOAD_SECONDS of inactivity (default 300s; 0 disables).
 
 Start: uvicorn app.main:app --host 127.0.0.1 --port 8000
 """
+import asyncio
+import logging
 import tempfile
 import uuid
 from contextlib import asynccontextmanager
@@ -29,14 +36,23 @@ from app.recolor import RecolorError, recolor_svg, validate_hex
 from app.safety import safe_resolve
 from app.vectorize import optimize_svg, vectorize
 
+logger = logging.getLogger(__name__)
 
-# ── Lifespan ──────────────────────────────────────────────────────────────────
+
+# ── Lifespan ───────────────────────────────────────────────────────────────────
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load model + profiles ONCE at startup. Keep warm for all requests."""
-    model_manager.initialize()
+    """Load profiles (fast, no GPU), start idle monitor. Model loads lazily on first request."""
+    model_manager.load_profiles()
+    monitor = asyncio.create_task(_idle_monitor())
     yield
+    monitor.cancel()
+    try:
+        await monitor
+    except asyncio.CancelledError:
+        pass
+    model_manager.sleep()
 
 
 app = FastAPI(
@@ -46,7 +62,18 @@ app = FastAPI(
 )
 
 
-# ── Request / Response models ─────────────────────────────────────────────────
+# ── Background idle monitor ────────────────────────────────────────────────────
+
+async def _idle_monitor() -> None:
+    """Unload model after IDLE_UNLOAD_SECONDS of inactivity. Checks every 30 s."""
+    while True:
+        await asyncio.sleep(30)
+        if settings.idle_unload_seconds <= 0:
+            continue
+        await model_manager.sleep_if_idle(settings.idle_unload_seconds)
+
+
+# ── Request / Response models ──────────────────────────────────────────────────
 
 class GenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
@@ -83,9 +110,7 @@ class GenerateRequest(BaseModel):
                 f"Got: {v!r}"
             )
         if ".." in v:
-            raise ValueError(
-                f"name must not contain '..'. Got: {v!r}"
-            )
+            raise ValueError(f"name must not contain '..'. Got: {v!r}")
         if "\x00" in v:
             raise ValueError("name must not contain null bytes.")
         return v
@@ -106,9 +131,7 @@ class BatchItem(BaseModel):
                 f"Got: {v!r}"
             )
         if ".." in v:
-            raise ValueError(
-                f"name must not contain '..'. Got: {v!r}"
-            )
+            raise ValueError(f"name must not contain '..'. Got: {v!r}")
         if "\x00" in v:
             raise ValueError("name must not contain null bytes.")
         return v
@@ -138,16 +161,16 @@ class BatchGenerateRequest(BaseModel):
         return v
 
 
-# ── Endpoints ─────────────────────────────────────────────────────────────────
+# ── Endpoints ──────────────────────────────────────────────────────────────────
 
 @app.get("/health")
 def health():
     gpu_available = torch.cuda.is_available()
     return {
         "ok": True,
-        "model_loaded": (
-            model_manager.backend is not None and model_manager.backend.is_loaded
-        ),
+        "model_loaded": model_manager.is_loaded(),
+        "idle_seconds": model_manager.idle_seconds(),
+        "active_requests": model_manager.active_count(),
         "gpu_available": gpu_available,
         "gpu_name": torch.cuda.get_device_name(0) if gpu_available else None,
     }
@@ -158,10 +181,34 @@ def list_profiles():
     return {"profiles": model_manager.get_profiles()}
 
 
+@app.post("/wake")
+async def wake_model():
+    """Explicitly load the model. Returns immediately if already loaded.
+    Use this to pre-warm before the first generation so callers don't see cold-start latency."""
+    load_seconds = await model_manager.wake()
+    return {
+        "ok": True,
+        "model_loaded": model_manager.is_loaded(),
+        "load_seconds": round(load_seconds, 2),
+    }
+
+
+@app.post("/sleep")
+def sleep_model():
+    """Explicitly unload the model and free VRAM immediately."""
+    was_loaded = model_manager.is_loaded()
+    model_manager.sleep()
+    return {"ok": True, "was_loaded": was_loaded}
+
+
 @app.post("/generate-svg")
-def generate_svg(req: GenerateRequest):
+async def generate_svg(req: GenerateRequest):
+    await model_manager.wake()          # no-op if already loaded
+    model_manager.update_activity()
+    model_manager.begin_request()
     try:
-        result = _run_generation(
+        result = await asyncio.to_thread(
+            _run_generation,
             prompt=req.prompt,
             name=req.name,
             profile_name=req.profile,
@@ -176,36 +223,45 @@ def generate_svg(req: GenerateRequest):
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        model_manager.end_request()
 
 
 @app.post("/batch-generate-svg")
-def batch_generate_svg(req: BatchGenerateRequest):
-    results = []
-    errors = []
-    for item in req.items:
-        try:
-            result = _run_generation(
-                prompt=item.prompt,
-                name=item.name,
-                profile_name=req.profile,
-                color_palette=req.color_palette,
-                background=req.background,
-                export_sizes=req.export_sizes,
-                export_path=req.export_path,
-                seed=item.seed,
-            )
-            results.append(result)
-        except Exception as e:
-            errors.append({"name": item.name, "error": str(e)})
+async def batch_generate_svg(req: BatchGenerateRequest):
+    await model_manager.wake()          # no-op if already loaded
+    model_manager.update_activity()
+    model_manager.begin_request()
+    try:
+        results = []
+        errors = []
+        for item in req.items:
+            try:
+                result = await asyncio.to_thread(
+                    _run_generation,
+                    prompt=item.prompt,
+                    name=item.name,
+                    profile_name=req.profile,
+                    color_palette=req.color_palette,
+                    background=req.background,
+                    export_sizes=req.export_sizes,
+                    export_path=req.export_path,
+                    seed=item.seed,
+                )
+                results.append(result)
+                model_manager.update_activity()
+            except Exception as e:
+                errors.append({"name": item.name, "error": str(e)})
+        return {"ok": len(errors) == 0, "results": results, "errors": errors}
+    except (ValueError, RecolorError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        model_manager.end_request()
 
-    return {
-        "ok": len(errors) == 0,
-        "results": results,
-        "errors": errors,
-    }
 
-
-# ── Core generation pipeline ──────────────────────────────────────────────────
+# ── Core generation pipeline ───────────────────────────────────────────────────
 
 def _run_generation(
     *,
@@ -218,7 +274,7 @@ def _run_generation(
     export_path: str,
     seed: Optional[int],
 ) -> Dict[str, Any]:
-    """Full generation pipeline for one icon. Returns response dict."""
+    """Full generation pipeline for one icon. Runs in a thread pool. Returns response dict."""
     profile = model_manager.get_profile(profile_name)
     store = AssetStore()
 

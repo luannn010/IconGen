@@ -2,6 +2,8 @@
 
 FastAPI service that generates SVG icons from text prompts using Stable Diffusion 1.5 and converts raster output to clean, optimized SVG.
 
+**Model loads lazily** — startup is instant. The SD pipeline loads on the first generation request (or `POST /wake`) and unloads automatically after `ICONGEN_IDLE_UNLOAD_SECONDS` (default 300 s) of inactivity.
+
 ## Requirements
 
 - Linux (Ubuntu 22.04+ recommended)
@@ -28,7 +30,7 @@ python scripts/download_model.py
 # 5. Create output directories
 mkdir -p outputs/svg outputs/png outputs/metadata
 
-# 6. Start the service
+# 6. Start the service (returns immediately — model loads on first request)
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -36,7 +38,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ### GET /health
 
-Check that the service, model, and GPU are ready.
+Check service status, GPU availability, and model state.
 
 ```bash
 curl http://127.0.0.1:8000/health
@@ -45,11 +47,15 @@ curl http://127.0.0.1:8000/health
 ```json
 {
   "ok": true,
-  "model_loaded": true,
+  "model_loaded": false,
+  "idle_seconds": null,
+  "active_requests": 0,
   "gpu_available": true,
   "gpu_name": "NVIDIA GeForce RTX 3050"
 }
 ```
+
+`model_loaded` is `false` on a fresh start — it becomes `true` after the first generation or `POST /wake`. `idle_seconds` is `null` until the model has been loaded at least once.
 
 ---
 
@@ -73,9 +79,39 @@ curl http://127.0.0.1:8000/profiles
 
 ---
 
+### POST /wake
+
+Explicitly load the model now. Use this to pre-warm the service so the first generation call doesn't incur cold-start latency. Returns immediately if the model is already loaded.
+
+```bash
+curl -X POST http://127.0.0.1:8000/wake
+```
+
+```json
+{"ok": true, "model_loaded": true, "load_seconds": 47.3}
+```
+
+`load_seconds` is `0.0` if the model was already loaded.
+
+---
+
+### POST /sleep
+
+Immediately unload the model and free VRAM. The next generation request will trigger a fresh cold load.
+
+```bash
+curl -X POST http://127.0.0.1:8000/sleep
+```
+
+```json
+{"ok": true, "was_loaded": true}
+```
+
+---
+
 ### POST /generate-svg
 
-Generate a single SVG icon.
+Generate a single SVG icon. Automatically wakes the model if it is asleep — expect cold-start latency on the first call after idle hibernation.
 
 **Request body:**
 
@@ -147,7 +183,7 @@ curl -X POST http://127.0.0.1:8000/generate-svg \
 
 ### POST /batch-generate-svg
 
-Generate multiple icons in one request. All items share `profile`, `color_palette`, `export_sizes`, and `export_path`.
+Generate multiple icons in one request. All items share `profile`, `color_palette`, `export_sizes`, and `export_path`. Auto-wakes model if asleep.
 
 **Request body:**
 
@@ -196,8 +232,6 @@ curl -X POST http://127.0.0.1:8000/batch-generate-svg \
 python -m pytest tests/ -v
 ```
 
-30 tests, all passing.
-
 ## Smoke Test
 
 The service must be running first.
@@ -205,6 +239,48 @@ The service must be running first.
 ```bash
 python scripts/test_generate.py
 ```
+
+## Run as a systemd service
+
+Create `/etc/systemd/system/icongen.service`:
+
+```ini
+[Unit]
+Description=IconGen SVG Generator Service
+After=network.target
+
+[Service]
+Type=simple
+User=youruser
+WorkingDirectory=/absolute/path/to/svg-generator
+ExecStart=/absolute/path/to/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+
+# Reuse the prefetched model cache — prevents re-download on every boot.
+# Set this to wherever `python scripts/download_model.py` stored the weights
+# (default: ~/.cache/huggingface/hub).
+Environment=HF_HOME=/home/youruser/.cache/huggingface
+
+# Optional overrides:
+# Environment=ICONGEN_IDLE_UNLOAD_SECONDS=600
+# Environment=ICONGEN_IDLE_UNLOAD_SECONDS=0  ← disable auto-unload
+# Environment=ICONGEN_ALLOWED_OUTPUT_ROOT=/var/lib/icongen/outputs
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable icongen
+sudo systemctl start icongen
+sudo journalctl -u icongen -f   # tail logs
+```
+
+**Note:** Startup is near-instant — the model loads on first generation request (or `POST /wake`), **not** at boot. The first generation after a cold start or idle hibernation will take 30–120 s for the SD pipeline to load into VRAM.
 
 ## Environment Variables
 
@@ -217,9 +293,11 @@ All variables use the `ICONGEN_` prefix.
 | `ICONGEN_ALLOWED_OUTPUT_ROOT` | `./outputs` | Sandbox root — all file writes are restricted to this directory |
 | `ICONGEN_PROFILES_DIR` | `./profiles` | Directory containing style profile JSON files |
 | `ICONGEN_MIN_EXPORT_SIZE` | `16` | Minimum allowed PNG export size in pixels |
+| `ICONGEN_IDLE_UNLOAD_SECONDS` | `300` | Seconds of inactivity before auto-unloading from VRAM. Set to `0` to keep model resident once loaded. |
 
 ## Notes
 
 - **`color_palette` is the source of truth for color.** Stable Diffusion generates monochrome shapes; colors are applied to SVG paths post-vectorization via palette assignment. Mentioning colors in the prompt may guide composition but does not control the actual SVG fill colors.
 - **`export_path` must be relative.** Absolute paths and `..` traversal are rejected by both the MCP layer and the API service.
 - **`seed` is returned in metadata** so any icon can be reproduced exactly by passing the same seed, prompt, and palette.
+- **Cold start latency:** The first generation after startup or after idle hibernation takes 30–120 s (SD pipeline loading into VRAM). `POST /wake` lets you absorb this latency before users arrive.

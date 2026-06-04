@@ -34,5 +34,8 @@ class Settings(BaseSettings):
     # Minimum export size
     min_export_size: int = 16
 
+    # Idle hibernation — 0 or negative disables auto-unload
+    idle_unload_seconds: int = 300
+
 
 settings = Settings()

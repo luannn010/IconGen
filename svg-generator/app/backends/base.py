@@ -40,6 +40,11 @@ class ModelBackend(ABC):
         """Run inference. Returns a single PIL image + resolved seed."""
         ...
 
+    @abstractmethod
+    def unload(self) -> None:
+        """Release pipeline reference. Caller handles torch.cuda.empty_cache()."""
+        ...
+
     @property
     @abstractmethod
     def is_loaded(self) -> bool:
