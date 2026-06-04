@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 from PIL import Image
-from app.image_cleanup import cleanup_image
+from app.image_cleanup import cleanup_image, mask_to_trace_image
 
 
 def make_solid_rgba(size=64, fill=128):
@@ -113,6 +113,25 @@ def test_colored_dark_background_is_removed():
     # Centre of the subject must remain opaque
     mid = 90 // 2
     assert arr[mid, mid, 3] == 255, "Subject centre should be opaque"
+
+
+def test_mask_to_trace_image_renders_black_on_white_rgb():
+    """The cleaned alpha-mask must be rendered as black-shape-on-white RGB for VTracer.
+
+    VTracer's binary colormode traces RGB and ignores alpha. The cleaned mask is black
+    everywhere in RGB (shape encoded only in alpha), so VTracer would trace one solid
+    block. This helper makes the shape black on a white background so VTracer traces it.
+    """
+    arr = np.zeros((20, 20, 4), dtype=np.uint8)
+    arr[5:15, 5:15, 3] = 255  # opaque square in the centre, transparent elsewhere
+    img = Image.fromarray(arr, mode="RGBA")
+
+    out = mask_to_trace_image(img)
+
+    assert out.mode == "RGB"
+    o = np.array(out)
+    assert tuple(o[10, 10]) == (0, 0, 0), "opaque subject pixel should be black"
+    assert tuple(o[0, 0]) == (255, 255, 255), "transparent background pixel should be white"
 
 
 def test_contrast_normalisation_handles_mid_tone_image():

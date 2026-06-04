@@ -29,7 +29,7 @@ from app import model_manager
 from app.asset_store import AssetStore
 from app.backends.base import GenerationRequest
 from app.config import settings
-from app.image_cleanup import cleanup_image
+from app.image_cleanup import cleanup_image, mask_to_trace_image
 from app.prompt_builder import build_prompt
 from app.raster_export import export_pngs
 from app.recolor import RecolorError, recolor_svg, validate_hex
@@ -371,10 +371,12 @@ def _run_generation(
         dump_dir = safe_resolve(export_path, output_root) if export_path else output_root / "png"
         _dump_debug(gen_result.image, cleaned, dump_dir, name, profile["threshold"])
 
-    # 4. Save temp PNG for VTracer (VTracer reads from file, not memory)
+    # 4. Save temp PNG for VTracer (reads from file, not memory).
+    #    VTracer's binary colormode traces RGB and ignores alpha, so render the cleaned
+    #    mask as black-shape-on-white RGB — otherwise it traces one solid full-canvas path.
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
         tmp_png = Path(tmp.name)
-    cleaned.save(str(tmp_png), format="PNG")
+    mask_to_trace_image(cleaned).save(str(tmp_png), format="PNG")
 
     try:
         # 5. Vectorize PNG → SVG

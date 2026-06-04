@@ -77,6 +77,22 @@ def cleanup_image(
     return Image.fromarray(out, mode="RGBA")
 
 
+def mask_to_trace_image(rgba: Image.Image) -> Image.Image:
+    """Render a cleaned alpha-mask RGBA image as a black-shape-on-white RGB image.
+
+    VTracer's binary colormode traces the RGB channels and IGNORES alpha. The cleaned
+    mask encodes the shape purely in alpha (its RGB is uniformly black), so VTracer
+    would see a solid black canvas and emit a single full-canvas path. Rendering the
+    shape as black on a white background lets VTracer trace the actual shape; the white
+    background is not emitted as a path, so the final SVG stays transparent.
+    """
+    arr = np.array(rgba.convert("RGBA"))
+    alpha = arr[:, :, 3]
+    rgb = np.full((arr.shape[0], arr.shape[1], 3), 255, dtype=np.uint8)
+    rgb[alpha > 127] = (0, 0, 0)
+    return Image.fromarray(rgb, mode="RGB")
+
+
 def _flood_fill_background(rgb: np.ndarray, tol: int) -> np.ndarray:
     """Return a boolean mask, True where a pixel is border-connected background.
 
