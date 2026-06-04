@@ -70,3 +70,11 @@ def test_path_with_spaces_ok(tmp_path):
     sandbox.mkdir()
     result = safe_resolve("my icons/home icon.svg", sandbox)
     assert result == sandbox / "my icons" / "home icon.svg"
+
+
+def test_rejects_drive_letter_path(tmp_path):
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    # Windows drive-relative path — should be rejected on all platforms
+    with pytest.raises(SafetyError):
+        safe_resolve("C:relative", sandbox)

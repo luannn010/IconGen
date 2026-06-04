@@ -46,6 +46,11 @@ def recolor_svg(svg_str: str, color_palette: List[str]) -> str:
 
     validated = [validate_hex(c) for c in color_palette]
 
+    # Remove VTracer background rectangle (full-canvas rect with fill — not part of the icon)
+    # VTracer binary mode outputs <rect width="100%" height="100%" fill="#ffffff"/> or similar.
+    # Removing it preserves the transparent background.
+    svg_str = re.sub(r'<rect\b[^/]*/>', '', svg_str)
+
     path_index = 0
 
     def replace_fill(match: re.Match) -> str:

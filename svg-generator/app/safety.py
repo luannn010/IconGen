@@ -31,6 +31,11 @@ def safe_resolve(relative_path: str, sandbox_root: Path) -> Path:
             f"absolute paths are not allowed. Got: {relative_path!r}"
         )
 
+    if path.drive:
+        raise SafetyError(
+            f"Paths with drive letters are not allowed. Got: {relative_path!r}"
+        )
+
     # Check for .. components before resolution (fast reject)
     for part in path.parts:
         if part == "..":

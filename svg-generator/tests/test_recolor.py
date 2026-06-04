@@ -66,3 +66,13 @@ def test_preserves_svg_structure():
     assert "<svg" in result
     assert "</svg>" in result
     assert 'viewBox="0 0 100 100"' in result
+
+
+def test_strips_background_rect():
+    svg_with_rect = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<path d="M10 10 L90 90" fill="#000000"/>
+</svg>'''
+    result = recolor_svg(svg_with_rect, ["#ff0000"])
+    assert '<rect' not in result
+    assert 'fill="#ff0000"' in result

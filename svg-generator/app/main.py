@@ -73,11 +73,45 @@ class GenerateRequest(BaseModel):
             raise ValueError(f"Export sizes must be >= {settings.min_export_size}. Got: {bad}")
         return v
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v):
+        forbidden = set('/\\')
+        if any(c in forbidden for c in v):
+            raise ValueError(
+                "name must not contain path separators (/ or \\). "
+                f"Got: {v!r}"
+            )
+        if ".." in v:
+            raise ValueError(
+                f"name must not contain '..'. Got: {v!r}"
+            )
+        if "\x00" in v:
+            raise ValueError("name must not contain null bytes.")
+        return v
+
 
 class BatchItem(BaseModel):
     name: str = Field(..., min_length=1)
     prompt: str = Field(..., min_length=1)
     seed: Optional[int] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v):
+        forbidden = set('/\\')
+        if any(c in forbidden for c in v):
+            raise ValueError(
+                "name must not contain path separators (/ or \\). "
+                f"Got: {v!r}"
+            )
+        if ".." in v:
+            raise ValueError(
+                f"name must not contain '..'. Got: {v!r}"
+            )
+        if "\x00" in v:
+            raise ValueError("name must not contain null bytes.")
+        return v
 
 
 class BatchGenerateRequest(BaseModel):
