@@ -37,5 +37,9 @@ class Settings(BaseSettings):
     # Idle hibernation — 0 or negative disables auto-unload
     idle_unload_seconds: int = 300
 
+    # Debug: when true, dump raw SD output + cleaned image + pixel stats per generation.
+    # Enable with ICONGEN_DEBUG_DUMP=1 to diagnose pipeline issues.
+    debug_dump: bool = False
+
 
 settings = Settings()

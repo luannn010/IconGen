@@ -5,8 +5,8 @@
   "steps": 25,
   "cfg": 7.0,
   "style_prefix": "outline line icon of ",
-  "style_suffix": ", thin strokes, line art, white background, centered, no fill, minimal",
-  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, filled shapes, solid fill, complex background",
+  "style_suffix": ", thin strokes, line art, single object, isolated on plain white background, centered, no fill, minimal, high contrast",
+  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, filled shapes, solid fill, complex background, wooden background, wood, texture, pattern, realistic background, scenery, frame, border",
   "threshold": 180,
   "despeckle": false,
   "vtracer_overrides": {

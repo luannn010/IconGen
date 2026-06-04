@@ -5,8 +5,8 @@
   "steps": 25,
   "cfg": 7.5,
   "style_prefix": "flat vector icon of ",
-  "style_suffix": ", simple shapes, solid fill, white background, centered, no shadows, SVG style",
-  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, noise, complex background, multiple objects, photo",
+  "style_suffix": ", simple shapes, solid fill, single object, centered, high contrast, isolated on plain white background, SVG style",
+  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, noise, complex background, multiple objects, photo, wooden background, wood, texture, pattern, realistic background, scenery, frame, border",
   "threshold": 160,
   "despeckle": true,
   "vtracer_overrides": {

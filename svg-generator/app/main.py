@@ -268,6 +268,63 @@ async def batch_generate_svg(req: BatchGenerateRequest):
         model_manager.end_request()
 
 
+# ── Debug instrumentation ──────────────────────────────────────────────────────
+
+def _dump_debug(raw_img, cleaned_img, dump_dir: Path, name: str, threshold: int) -> None:
+    """Dump raw SD output, cleaned image, and pixel-statistics JSON for diagnosis.
+
+    Evidence at the SD→cleanup boundary: lets us see whether SD produced a clean
+    white-background icon (→ cleanup bug if cleaned is all-opaque) or a dark/full-bleed
+    image (→ SD/prompt problem).
+    """
+    import json as _json
+
+    import cv2
+    import numpy as np
+
+    dump_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_rgba = raw_img.convert("RGBA")
+    raw_arr = np.array(raw_rgba)
+    rgb = raw_arr[:, :, :3].astype(np.float32)
+    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+
+    gray8 = lum.astype(np.uint8)
+    gray_norm = cv2.normalize(gray8, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    otsu_val, _ = cv2.threshold(gray_norm, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+
+    cleaned_arr = np.array(cleaned_img.convert("RGBA"))
+    alpha = cleaned_arr[:, :, 3]
+
+    stats = {
+        "raw_sd": {
+            "lum_min": round(float(lum.min()), 1),
+            "lum_max": round(float(lum.max()), 1),
+            "lum_mean": round(float(lum.mean()), 1),
+            "frac_near_white_gt200": round(float((lum > 200).mean()), 3),
+            "frac_near_black_lt50": round(float((lum < 50).mean()), 3),
+            "frac_below_profile_threshold": round(float((lum <= threshold).mean()), 3),
+        },
+        "cleanup": {
+            "profile_threshold": threshold,
+            "otsu_val_on_normalized": round(float(otsu_val), 1),
+            "frac_opaque": round(float((alpha == 255).mean()), 3),
+            "frac_transparent": round(float((alpha == 0).mean()), 3),
+        },
+    }
+
+    raw_rgba.save(str(dump_dir / f"{name}__raw.png"))
+    # Composite cleaned (black-on-transparent) over white so it's easy to eyeball
+    white = np.full_like(cleaned_arr, 255)
+    a = (alpha / 255.0)[:, :, None]
+    composited = (cleaned_arr * a + white * (1 - a)).astype(np.uint8)
+    composited[:, :, 3] = 255
+    from PIL import Image as _Image
+    _Image.fromarray(composited, "RGBA").save(str(dump_dir / f"{name}__cleaned.png"))
+    (dump_dir / f"{name}__stats.json").write_text(_json.dumps(stats, indent=2))
+    logger.info("DEBUG dump %s -> %s", name, stats)
+
+
 # ── Core generation pipeline ───────────────────────────────────────────────────
 
 def _run_generation(
@@ -307,6 +364,12 @@ def _run_generation(
         threshold=profile["threshold"],
         despeckle=profile["despeckle"],
     )
+
+    # 3b. DEBUG: dump raw SD output + cleaned image + pixel stats for diagnosis
+    if settings.debug_dump:
+        output_root = settings.allowed_output_root.resolve()
+        dump_dir = safe_resolve(export_path, output_root) if export_path else output_root / "png"
+        _dump_debug(gen_result.image, cleaned, dump_dir, name, profile["threshold"])
 
     # 4. Save temp PNG for VTracer (VTracer reads from file, not memory)
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:

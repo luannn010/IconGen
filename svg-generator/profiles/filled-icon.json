@@ -5,8 +5,8 @@
   "steps": 25,
   "cfg": 7.5,
   "style_prefix": "filled solid icon of ",
-  "style_suffix": ", bold filled shape, minimal design, white background, centered, clean edges, icon style",
-  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, noise, complex background, outline only, sketch",
+  "style_suffix": ", bold filled shape, minimal design, single object, isolated on plain white background, centered, clean edges, high contrast, icon style",
+  "negative_prompt": "photorealistic, 3d render, gradient, shadow, text, watermark, noise, complex background, outline only, sketch, wooden background, wood, texture, pattern, realistic background, scenery, frame, border",
   "threshold": 150,
   "despeckle": true,
   "vtracer_overrides": {

@@ -72,6 +72,49 @@ def test_light_background_becomes_transparent():
     assert all(c == 0 for c in corners), f"Background corners should be transparent, got {corners}"
 
 
+def make_wood_clapperboard(size=90):
+    """Reproduces the real SD failure: a 3-luminance-level image.
+
+    - border-connected MID-tone COLORED background (brown 'wood', lum ~81)
+    - a dark frame block (lum ~20)
+    - a LIGHT interior enclosed by the frame (lum ~235)
+
+    A single luminance threshold (Otsu) lumps the brown background in with the
+    dark frame (both darker than the light interior) and floods the whole canvas
+    to opaque. Only background-color removal from the border fixes it.
+    """
+    arr = np.zeros((size, size, 4), dtype=np.uint8)
+    arr[:, :, 0], arr[:, :, 1], arr[:, :, 2] = 120, 70, 40  # brown wood background
+    arr[:, :, 3] = 255
+    o = size // 5
+    arr[o:-o, o:-o, :3] = 20      # dark frame block
+    i = size // 3
+    arr[i:-i, i:-i, :3] = 235     # near-white enclosed interior
+    return Image.fromarray(arr, mode="RGBA")
+
+
+def test_colored_dark_background_is_removed():
+    """Regression: a dark COLORED background must not flood the whole canvas opaque.
+
+    Base SD 1.5 puts icons on textured/colored backgrounds (e.g. wood grain). A pure
+    luminance threshold treated the entire frame as subject, producing a solid block.
+    Background-color removal from the border must leave only the centered subject.
+    """
+    img = make_wood_clapperboard(90)
+    result = cleanup_image(img, threshold=160, despeckle=False)
+    arr = np.array(result)
+
+    opaque_frac = (arr[:, :, 3] == 255).mean()
+    assert opaque_frac < 0.5, f"Colored background not removed; opaque_frac={opaque_frac:.2f}"
+
+    corners = [arr[0, 0, 3], arr[0, -1, 3], arr[-1, 0, 3], arr[-1, -1, 3]]
+    assert all(c == 0 for c in corners), f"Background corners should be transparent, got {corners}"
+
+    # Centre of the subject must remain opaque
+    mid = 90 // 2
+    assert arr[mid, mid, 3] == 255, "Subject centre should be opaque"
+
+
 def test_contrast_normalisation_handles_mid_tone_image():
     """A mid-tone image (like SD often generates) should still produce some opaque pixels.
 
