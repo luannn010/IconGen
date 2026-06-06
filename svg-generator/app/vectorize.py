@@ -1,9 +1,11 @@
-"""Vectorization pipeline: PNG → SVG via VTracer, then optimize with SVGO.
+"""Vectorization pipeline: PNG → SVG via VTracer, tidy, then optionally optimize.
 
-vectorize(png_path, vtracer_opts) -> svg_str
-optimize_svg(svg_str) -> svg_str
+vectorize(png_path, vtracer_opts) -> svg_str   # VTracer + tidy_svg (self-contained)
+tidy_svg(svg_str, precision) -> svg_str        # viewBox + precision + transform cleanup
+optimize_svg(svg_str) -> svg_str               # optional extra pass via SVGO (Node)
 """
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -58,6 +60,52 @@ def vectorize(png_path: Path, vtracer_opts: Optional[dict] = None) -> str:
     finally:
         if os.path.exists(tmp_svg_path):
             os.unlink(tmp_svg_path)
+
+    # Make the SVG scalable + compact without depending on Node/SVGO.
+    return tidy_svg(svg_str)
+
+
+# Matches a decimal number (must contain a dot) so we only round floats, not ints.
+_FLOAT_RE = re.compile(r"-?\d+\.\d+")
+_SVG_TAG_RE = re.compile(r"<svg\b[^>]*>", re.IGNORECASE)
+_NOOP_TRANSFORM_RE = re.compile(r'\s*transform="translate\(\s*0\s*[ ,]\s*0\s*\)"')
+_WIDTH_RE = re.compile(r'width="(\d+(?:\.\d+)?)"')
+_HEIGHT_RE = re.compile(r'height="(\d+(?:\.\d+)?)"')
+
+
+def tidy_svg(svg_str: str, precision: int = 2) -> str:
+    """Make a VTracer SVG scalable and compact — no external tools required.
+
+    1. Round all floating-point coordinates to `precision` decimals (VTracer emits
+       ~16 decimals, which bloats the file enormously).
+    2. Strip no-op ``transform="translate(0,0)"`` attributes.
+    3. Inject ``viewBox="0 0 W H"`` from the width/height if it is missing, so the
+       icon scales to any size instead of being locked to its pixel dimensions.
+    """
+    # 1. Round coordinate precision.
+    def _round(match: re.Match) -> str:
+        value = round(float(match.group(0)), precision)
+        if value == int(value):
+            return str(int(value))
+        return f"{value:.{precision}f}".rstrip("0").rstrip(".")
+
+    svg_str = _FLOAT_RE.sub(_round, svg_str)
+
+    # 2. Remove no-op translate transforms.
+    svg_str = _NOOP_TRANSFORM_RE.sub("", svg_str)
+
+    # 3. Ensure a viewBox on the <svg> element.
+    tag_match = _SVG_TAG_RE.search(svg_str)
+    if tag_match:
+        svg_tag = tag_match.group(0)
+        if "viewBox" not in svg_tag:
+            wm = _WIDTH_RE.search(svg_tag)
+            hm = _HEIGHT_RE.search(svg_tag)
+            if wm and hm:
+                w = int(float(wm.group(1)))
+                h = int(float(hm.group(1)))
+                new_tag = svg_tag[:-1] + f' viewBox="0 0 {w} {h}">'
+                svg_str = svg_str.replace(svg_tag, new_tag, 1)
 
     return svg_str
 
